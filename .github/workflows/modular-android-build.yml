@@ -1,0 +1,82 @@
+name: Auris MDK 2.1 modular Android build
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: auris-mdk-modular-build
+  cancel-in-progress: false
+
+jobs:
+  sdk-modules:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Unpack integrated MDK 2.1
+        run: unzip -q auris-mdk-2.1-source.zip -d .
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Set up Android SDK 35
+        uses: android-actions/setup-android@v3
+
+      - name: Install Android SDK components
+        run: |
+          yes | sdkmanager --licenses >/dev/null
+          sdkmanager 'platforms;android-35' 'build-tools;35.0.0'
+
+      - name: Set up Gradle 8.9
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.9'
+
+      - name: Build ten SDK modules and run unit tests
+        working-directory: vendor/auris/mdk
+        run: |
+          set -o pipefail
+          gradle --no-daemon --console=plain --stacktrace \
+            :bubble-identity-sdk:assembleDebug :bubble-identity-sdk:testDebugUnitTest \
+            :bubble-store:assembleDebug :bubble-store:testDebugUnitTest \
+            :auris-personalization-studio:assembleDebug :auris-personalization-studio:testDebugUnitTest \
+            :auris-setup-wizard:assembleDebug :auris-setup-wizard:testDebugUnitTest \
+            :auris-launcher3:assembleDebug :auris-launcher3:testDebugUnitTest \
+            :auris-systemui-crystal:assembleDebug :auris-systemui-crystal:testDebugUnitTest \
+            :hardware-compat-engine:assembleDebug :hardware-compat-engine:testDebugUnitTest \
+            :auris-camera-gallery-ai:assembleDebug :auris-camera-gallery-ai:testDebugUnitTest \
+            :auris-intelligence-core:assembleDebug :auris-intelligence-core:testDebugUnitTest \
+            :bubble-web:assembleDebug :bubble-web:testDebugUnitTest 2>&1 | tee ../../../modular-build.log
+
+      - name: Collect APKs, test reports and checksums
+        if: always()
+        run: |
+          set -euo pipefail
+          out="$GITHUB_WORKSPACE/modular-build-results"
+          mkdir -p "$out/apks" "$out/tests" "$out/logs"
+          find vendor/auris/mdk -path '*/build/outputs/apk/*/*.apk' -type f -exec cp --parents '{}' "$out/apks" \; || true
+          find vendor/auris/mdk -path '*/build/test-results/testDebugUnitTest/*' -type f -exec cp --parents '{}' "$out/tests" \; || true
+          find vendor/auris/mdk -path '*/build/reports/tests/testDebugUnitTest/*' -type f -exec cp --parents '{}' "$out/tests" \; || true
+          cp modular-build.log "$out/logs/" 2>/dev/null || true
+          (cd "$out" && find . -type f -print0 | sort -z | xargs -0 -r sha256sum > SHA256SUMS)
+
+      - name: Upload one-day build artifact
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: auris-mdk-2.1-modular
+          path: modular-build-results/
+          retention-days: 1
+          if-no-files-found: warn
