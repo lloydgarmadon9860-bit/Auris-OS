@@ -1,9 +1,13 @@
 name: Auris MDK 2.1 modular Android build
 
 on:
-  push:
-    branches: [main]
   workflow_dispatch:
+    inputs:
+      guardian_reviewed_android_sdk_license:
+        description: Set true only after a parent or legal guardian has reviewed the Android SDK license.
+        required: true
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -14,6 +18,7 @@ concurrency:
 
 jobs:
   sdk-modules:
+    if: ${{ inputs.guardian_reviewed_android_sdk_license }}
     runs-on: ubuntu-latest
     timeout-minutes: 45
     steps:
@@ -31,13 +36,14 @@ jobs:
           distribution: temurin
           java-version: '17'
 
-      - name: Set up Android SDK 35
-        uses: android-actions/setup-android@v3
+      - name: Set up Android SDK without accepting licenses
+        uses: android-actions/setup-android@v4.0.4
+        with:
+          accept-android-sdk-licenses: false
+          packages: ''
 
-      - name: Install Android SDK components
-        run: |
-          yes | sdkmanager --licenses >/dev/null
-          sdkmanager 'platforms;android-35' 'build-tools;35.0.0'
+      - name: Install only required stable SDK packages
+        run: sdkmanager --channel=0 'platforms;android-35' 'build-tools;35.0.0'
 
       - name: Set up Gradle 8.9
         uses: gradle/actions/setup-gradle@v4
